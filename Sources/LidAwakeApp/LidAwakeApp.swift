@@ -5,9 +5,11 @@ import SwiftUI
 @main
 struct LidAwakeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    /// Off when another app (Clausium) hosts LidAwake's controls: the app keeps running without an icon.
+    @AppStorage(MenuBarIcon.key) private var showIcon = true
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $showIcon) {
             PanelView()
                 .environmentObject(AppModel.shared)
         } label: {
@@ -46,9 +48,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
             for url in urls where url.scheme == WidgetBridge.urlScheme {
-                if url.host == "settings" { SettingsWindow.open() } else { AppModel.shared.applyWidgetRequest() }
+                switch url.host {
+                case "settings": SettingsWindow.open()
+                case "menubar": MenuBarIcon.apply(url)  // lidawake://menubar?show=0|1
+                default: AppModel.shared.applyWidgetRequest()
+                }
             }
         }
+    }
+
+    /// Opening the app again while its icon is hidden shows the settings (where the icon can come back).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated { if !MenuBarIcon.isShown { SettingsWindow.open() } }
+        return true
     }
 
     /// Nothing enforces the timer or battery floor once the app quits, so offer to turn sleep back on.
@@ -102,5 +114,22 @@ enum SettingsWindow {
         window.isReleasedWhenClosed = false
         window.setContentSize(host.view.fittingSize)
         return window
+    }
+}
+
+
+/// Whether LidAwake shows its menu bar icon. Hidden, it keeps running (timer, battery guard, agent mode)
+/// and another app such as Clausium shows its controls; reopening the app shows the settings.
+enum MenuBarIcon {
+    static let key = "showMenuBarIcon"
+
+    static var isShown: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    static func set(_ shown: Bool) { UserDefaults.standard.set(shown, forKey: key) }
+
+    /// `lidawake://menubar?show=0|1`
+    static func apply(_ url: URL) {
+        let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "show" }?.value
+        set(value != "0")
     }
 }

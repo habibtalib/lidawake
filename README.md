@@ -55,6 +55,7 @@ Closing a MacBook's lid puts it to sleep, unless an external display, keyboard a
 - **No password prompts.** One admin prompt installs a sudoers rule that allows only `pmset -a disablesleep 1` and `0`.
 - **Agent mode.** Turns on by itself while Claude Code is working and lets the Mac sleep once it goes quiet.
 - **Auto-off.** Sleep comes back on after agents are quiet, the Mac is idle, or the network is down for too long.
+- **Hide the menu bar icon.** Settings → Show menu bar icon, or `lidawake://menubar?show=0|1`. LidAwake keeps running (timer, battery guard, agent mode); open the app again to reach Settings. Clausium uses this to host LidAwake's controls behind one icon.
 - **Safe quit.** Quitting while awake asks whether to turn sleep back on.
 - **Zero dependencies.** Swift, SwiftUI, WidgetKit and IOKit only.
 

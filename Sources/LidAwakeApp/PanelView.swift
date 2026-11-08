@@ -616,10 +616,13 @@ struct FooterButtonStyle: ButtonStyle {
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(MenuBarIcon.key) private var showIcon = true
 
     var body: some View {
         Form {
             Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+            Toggle("Show menu bar icon", isOn: $showIcon)
+                .help("Hidden, LidAwake keeps running; use Clausium or open LidAwake again to get here")
             LabeledContent("Permission") {
                 if model.status.permissionInstalled {
                     HStack {
