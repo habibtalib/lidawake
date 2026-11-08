@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch url.host {
                 case "settings": SettingsWindow.open()
                 case "menubar": MenuBarIcon.apply(url)  // lidawake://menubar?show=0|1
+                case "set": RemoteSettings.apply(url)    // lidawake://set?batteryFloor=20 (from Clausium's settings)
                 default: AppModel.shared.applyWidgetRequest()
                 }
             }
@@ -131,5 +132,21 @@ enum MenuBarIcon {
     static func apply(_ url: URL) {
         let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "show" }?.value
         set(value != "0")
+    }
+}
+
+
+/// Settings another app (Clausium) may change: `lidawake://set?batteryFloor=20`. Rules (agent mode,
+/// auto-off) go through `lidawake rules`; this covers what only the app stores.
+@MainActor
+enum RemoteSettings {
+    static func apply(_ url: URL) {
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
+            switch item.name {
+            case "batteryFloor":
+                if let n = item.value.flatMap(Int.init), (0...99).contains(n) { AppModel.shared.batteryFloor = n }
+            default: break
+            }
+        }
     }
 }
