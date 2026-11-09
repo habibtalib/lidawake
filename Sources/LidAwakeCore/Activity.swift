@@ -140,15 +140,18 @@ public struct ActivitySnapshot: Equatable, Sendable {
     public var store: ActivityStore
     /// Seconds since the last keyboard or mouse event.
     public var userIdleSeconds: TimeInterval
-    /// When the network went away; nil while it is available.
+    /// When the internet went away; nil while it is reachable.
     public var networkDownSince: Date?
+    /// The Mac's thermal state.
+    public var thermal: ThermalLevel
 
     public init(lastTranscriptWrite: Date? = nil, store: ActivityStore = ActivityStore(),
-                userIdleSeconds: TimeInterval = 0, networkDownSince: Date? = nil) {
+                userIdleSeconds: TimeInterval = 0, networkDownSince: Date? = nil, thermal: ThermalLevel = .nominal) {
         self.lastTranscriptWrite = lastTranscriptWrite
         self.store = store
         self.userIdleSeconds = userIdleSeconds
         self.networkDownSince = networkDownSince
+        self.thermal = thermal
     }
 
     /// Latest sign of agent work: a transcript write, a hook ping, or a live lease (counts as "now").

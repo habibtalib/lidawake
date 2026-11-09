@@ -12,6 +12,7 @@ USAGE
   lidawake keepalive <duration> [--reason <text>]
   lidawake release [--reason <text>]
   lidawake rules [--agent-mode on|off] [--agents-quiet <dur>|off] [--idle <dur>|off] [--network <dur>|off]
+                [--heat off|serious|critical]
   lidawake hooks install|uninstall|status
   lidawake activity [--done]          (called by Claude Code hooks; reads the hook JSON on stdin)
   lidawake install-permission
@@ -24,6 +25,9 @@ OPTIONS
   --wait                    Stay in the foreground and enforce the timer, battery floor and rules
                             yourself (otherwise the LidAwake menu bar app does it).
   --reason <text>           Who is holding the Mac awake (keepalive / release).
+  --network <dur>|off       Allow sleep after this long without internet (checked with a probe, not just Wi-Fi).
+  --heat <level>            Allow sleep once the Mac's thermal state reaches serious (default) or critical.
+                            Like the timer and battery floor, a keepalive can't override it.
 
 AGENT MODE
   With agent mode on, the menu bar app turns LidAwake on while Claude Code is working and off once it
@@ -51,7 +55,7 @@ struct Arguments {
         while i < argv.count {
             let arg = argv[i]
             switch arg {
-            case "--for", "--battery-floor", "--reason", "--agent-mode", "--agents-quiet", "--idle", "--network", "--settings":
+            case "--for", "--battery-floor", "--reason", "--agent-mode", "--agents-quiet", "--idle", "--network", "--heat", "--settings":
                 guard i + 1 < argv.count else { fail("\(arg) needs a value") }
                 options[arg] = argv[i + 1]
                 i += 2
@@ -85,6 +89,33 @@ func printStatus(_ status: Status, json: Bool) {
     }
 }
 
+/// Probes the internet in the background for `--wait`.
+final class InternetWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tracker = InternetTracker()
+    private var lastProbe = Date.distantPast
+    private var probing = false
+
+    var downSince: Date? { lock.withLock { tracker.downSince } }
+
+    func probeIfDue() {
+        let start: Bool = lock.withLock {
+            guard !probing, Date().timeIntervalSince(lastProbe) >= 55 else { return false }
+            probing = true
+            lastProbe = Date()
+            return true
+        }
+        guard start else { return }
+        DispatchQueue.global().async {
+            let reachable = InternetProbe.checkBlocking()
+            self.lock.withLock {
+                self.tracker.record(reachable: reachable)
+                self.probing = false
+            }
+        }
+    }
+}
+
 /// Blocks until the session ends, checking every 15 seconds. Ctrl-C turns sleep back on.
 func waitForSession() -> Never {
     signal(SIGINT, SIG_IGN)
@@ -95,10 +126,14 @@ func waitForSession() -> Never {
         exit(0)
     }
     source.resume()
+    // No menu bar app here, so check the internet ourselves (about once a minute, off the main queue).
+    let internet = InternetWatch()
     let timer = DispatchSource.makeTimerSource(queue: .main)
     timer.schedule(deadline: .now(), repeating: 15)
     timer.setEventHandler {
-        if case .turnOff(let reason) = Controller.enforce() {
+        let rules = AutoRules.load()
+        if rules.offWhenNetworkDownMinutes > 0 { internet.probeIfDue() }
+        if case .turnOff(let reason) = Controller.enforce(rules: rules, networkDownSince: internet.downSince) {
             print("\(reason) Sleep is back on.")
             exit(0)
         }
@@ -191,6 +226,10 @@ do {
         }
         if let m = minutes("--idle") { rules.offWhenIdleMinutes = m }
         if let m = minutes("--network") { rules.offWhenNetworkDownMinutes = m }
+        if let text = args.options["--heat"] {
+            guard let level = HeatLevel(rawValue: text.lowercased()) else { fail("--heat must be off, serious or critical") }
+            rules.offWhenHot = level
+        }
         try rules.save()
         Signal.post(.activity)
         print("Rules: \(rules.summary).")

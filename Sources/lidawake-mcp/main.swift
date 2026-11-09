@@ -37,7 +37,7 @@ let tools: [[String: Any]] = [
     ],
     [
         "name": "lidawake_keepalive",
-        "description": "Hold the Mac awake while you work (long builds, test runs, deploys, agent tasks), even with the lid closed. Turns LidAwake on if needed. Call again before it expires to extend; call lidawake_release when done so the Mac can sleep.",
+        "description": "Hold the Mac awake while you work (long builds, test runs, deploys, agent tasks), even with the lid closed. Turns LidAwake on if needed. Call again before it expires to extend; call lidawake_release when done so the Mac can sleep. The timer, battery floor and heat guard still win over a keepalive.",
         "inputSchema": schema([
             "minutes": ["type": "integer", "description": "How long to hold (default 30). Extend by calling again."],
             "reason": ["type": "string", "description": "Short label shown to the user, e.g. 'npm test in repo X'."],
@@ -45,7 +45,7 @@ let tools: [[String: Any]] = [
     ],
     [
         "name": "lidawake_release",
-        "description": "End your keepalive. The Mac then follows the user's rules again (agent mode, idle, network) and may go back to sleep.",
+        "description": "End your keepalive. The Mac then follows the user's rules again (agent mode, idle, no internet, heat) and may go back to sleep.",
         "inputSchema": schema([
             "reason": ["type": "string", "description": "The same label used for lidawake_keepalive. Omit to release all keepalives."],
         ]),
@@ -81,6 +81,7 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         let now = Date()
         let leases = activity.store.activeLeases(at: now).map { "\($0.reason) (\(Duration.format($0.until.timeIntervalSince(now))) left)" }
         return Controller.status().summary()
+            + "\nThermal: \(ThermalLevel.current().rawValue)."
             + "\nRules: \(rules.summary)."
             + "\nAgents: \(activity.agentBusy(at: now, window: rules.busyWindow) ? "working" : "quiet")"
             + (leases.isEmpty ? "" : "; keepalives: " + leases.joined(separator: ", ")) + "."

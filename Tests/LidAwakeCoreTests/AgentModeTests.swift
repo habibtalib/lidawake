@@ -8,9 +8,10 @@ final class AgentGuardTests: XCTestCase {
                           offWhenIdleMinutes: 30, offWhenNetworkDownMinutes: 10, busyWindowMinutes: 3)
 
     func snapshot(lastWrite: TimeInterval? = nil, idle: TimeInterval = 0, networkDown: TimeInterval? = nil,
-                  store: ActivityStore = ActivityStore()) -> ActivitySnapshot {
+                  store: ActivityStore = ActivityStore(), thermal: ThermalLevel = .nominal) -> ActivitySnapshot {
         ActivitySnapshot(lastTranscriptWrite: lastWrite.map { now.addingTimeInterval(-$0) }, store: store,
-                         userIdleSeconds: idle, networkDownSince: networkDown.map { now.addingTimeInterval(-$0) })
+                         userIdleSeconds: idle, networkDownSince: networkDown.map { now.addingTimeInterval(-$0) },
+                         thermal: thermal)
     }
 
     func session(_ origin: Origin, startedAgo: TimeInterval = 3600) -> Session {
@@ -92,6 +93,49 @@ final class AgentGuardTests: XCTestCase {
                        .turnOff(.networkDown(12)))
     }
 
+    func testHeat() {
+        func eval(_ thermal: ThermalLevel, _ level: HeatLevel) -> Guard.Decision {
+            var r = rules
+            r.offWhenHot = level
+            return Guard.evaluate(session: session(.app), battery: .desktop, activity: snapshot(lastWrite: 10, thermal: thermal), rules: r, now: now)
+        }
+        XCTAssertEqual(eval(.serious, .serious), .turnOff(.overheating(.serious)))
+        XCTAssertEqual(eval(.critical, .serious), .turnOff(.overheating(.critical)))
+        XCTAssertEqual(eval(.fair, .serious), .keep)
+        XCTAssertEqual(eval(.serious, .critical), .keep)
+        XCTAssertEqual(eval(.critical, .critical), .turnOff(.overheating(.critical)))
+        XCTAssertEqual(eval(.critical, .off), .keep)
+    }
+
+    func testHeatBeatsLeaseAndBlocksAgentTurnOn() {
+        var store = ActivityStore()
+        store.hold(reason: "deploy", minutes: 20, source: .mcp, at: now)
+        XCTAssertEqual(Guard.evaluate(session: session(.app), battery: .desktop, activity: snapshot(lastWrite: 5, store: store, thermal: .serious), rules: rules, now: now),
+                       .turnOff(.overheating(.serious)))
+        XCTAssertEqual(Guard.evaluate(session: nil, battery: .desktop, activity: snapshot(lastWrite: 5, thermal: .serious), rules: rules, now: now), .keep)
+        XCTAssertEqual(Guard.evaluate(session: nil, battery: .desktop, activity: snapshot(lastWrite: 5, thermal: .fair), rules: rules, now: now), .turnOn(.agentBusy))
+    }
+
+    func testInternetTracker() {
+        var t = InternetTracker()
+        let t0 = now
+        t.record(reachable: false, at: t0)
+        XCTAssertNil(t.downSince, "one failed probe is not enough")
+        t.record(reachable: false, at: t0.addingTimeInterval(60))
+        XCTAssertEqual(t.downSince, t0)
+        t.record(reachable: true, at: t0.addingTimeInterval(120))
+        XCTAssertNil(t.downSince)
+        t.pathLost(at: t0.addingTimeInterval(180))
+        XCTAssertEqual(t.downSince, t0.addingTimeInterval(180))
+    }
+
+    func testCaptivePortalResponse() {
+        let ok = Data("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".utf8)
+        XCTAssertTrue(InternetProbe.isCaptiveSuccess(status: 200, body: ok))
+        XCTAssertFalse(InternetProbe.isCaptiveSuccess(status: 200, body: Data("<html>Hotel Wi-Fi login</html>".utf8)))
+        XCTAssertFalse(InternetProbe.isCaptiveSuccess(status: 302, body: Data()))
+    }
+
     func testTimerAndBatteryStillWinAndLeasesHold() {
         let timed = Session(startedAt: now.addingTimeInterval(-3600), deadline: now.addingTimeInterval(-1), origin: .app)
         XCTAssertEqual(Guard.evaluate(session: timed, battery: .desktop, activity: snapshot(lastWrite: 5), rules: rules, now: now), .turnOff(.timerEnded))
@@ -137,6 +181,11 @@ final class ActivityStoreTests: XCTestCase {
         let rules = try JSONDecoder().decode(AutoRules.self, from: Data(#"{"agentMode":true}"#.utf8))
         XCTAssertTrue(rules.agentMode)
         XCTAssertEqual(rules.offWhenIdleMinutes, AutoRules.default.offWhenIdleMinutes)
+        XCTAssertEqual(rules.offWhenHot, .serious)
+        let bad = try JSONDecoder().decode(AutoRules.self, from: Data(#"{"offWhenHot":"lava"}"#.utf8))
+        XCTAssertEqual(bad.offWhenHot, .serious)
+        let critical = try JSONDecoder().decode(AutoRules.self, from: Data(#"{"offWhenHot":"critical"}"#.utf8))
+        XCTAssertEqual(critical.offWhenHot, .critical)
     }
 }
 

@@ -25,6 +25,12 @@ final class AppModel: ObservableObject {
 
     private let pathMonitor = NWPathMonitor()
     private var lastTick = Date.distantPast
+    /// Internet reachability from the probe; `networkDownSince` mirrors its `downSince`.
+    private var internet = InternetTracker()
+    private var pathUp = true
+    private var lastProbe = Date.distantPast
+    private var probing = false
+    private var thermalObserver: NSObjectProtocol?
 
     private var timer: Timer?
     private var observations: [Signal.Observation] = []
@@ -49,6 +55,7 @@ final class AppModel: ObservableObject {
         ]
         observeNetwork()
         observePowerSource()
+        observeThermal()
         applyWidgetRequest()
         if Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
@@ -59,6 +66,7 @@ final class AppModel: ObservableObject {
         guard Date().timeIntervalSince(lastTick) >= minimumGap else { return }
         lastTick = Date()
         rules = AutoRules.load()
+        probeInternetIfDue()
         switch Controller.enforce(rules: rules, networkDownSince: networkDownSince,
                                   agentBatteryFloor: batteryFloor > 0 ? batteryFloor : nil) {
         case .turnOff(let reason): notify("Sleep is back on", reason.description)
@@ -119,12 +127,56 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let model = AppModel.shared
-                    if up { model.networkDownSince = nil } else if model.networkDownSince == nil { model.networkDownSince = Date() }
+                    model.pathUp = up
+                    if up {
+                        // A path is back; only a probe says whether the internet is.
+                        model.probeInternet()
+                    } else {
+                        model.internet.pathLost()
+                        model.networkDownSince = model.internet.downSince
+                    }
                 }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "dev.habibtalib.lidawake.network"))
     }
+
+    /// Probes about once a minute, and only while the result matters: LidAwake is on or agent mode may turn it on.
+    private func probeInternetIfDue() {
+        guard pathUp, status.sleepDisabled || rules.agentMode,
+              rules.offWhenNetworkDownMinutes > 0, Date().timeIntervalSince(lastProbe) >= 55 else { return }
+        probeInternet()
+    }
+
+    private func probeInternet() {
+        guard !probing else { return }
+        probing = true
+        lastProbe = Date()
+        Task {
+            let reachable = await InternetProbe.check()
+            await MainActor.run {
+                let model = AppModel.shared
+                model.probing = false
+                // A path change while probing wins over a stale result.
+                guard model.pathUp else { return }
+                let wasDown = model.networkDownSince
+                model.internet.record(reachable: reachable)
+                model.networkDownSince = model.internet.downSince
+                if wasDown != model.networkDownSince { model.tick() }
+            }
+        }
+    }
+
+    private func observeThermal() {
+        thermalObserver = NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification,
+                                                                 object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppModel.shared.tick() }
+        }
+    }
+
+    /// The Mac's thermal level, as of the last refresh.
+    var thermal: ThermalLevel { activity.thermal }
+    var isHot: Bool { thermal >= .serious }
 
     var remaining: TimeInterval? { status.remaining(now: now) }
 

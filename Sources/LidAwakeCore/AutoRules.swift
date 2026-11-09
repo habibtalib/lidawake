@@ -11,19 +11,23 @@ public struct AutoRules: Codable, Equatable, Sendable {
     public var offWhenAgentsQuietMinutes: Int
     /// Turn off after this long with no keyboard or mouse input and no agent activity. 0 = off.
     public var offWhenIdleMinutes: Int
-    /// Turn off after the network has been unavailable this long. 0 = off.
+    /// Turn off after the internet has been unreachable this long. 0 = off.
     public var offWhenNetworkDownMinutes: Int
+    /// Turn off once the Mac's thermal state reaches this level. Timer-like: a keepalive cannot override it.
+    public var offWhenHot: HeatLevel
     /// Activity newer than this counts as "an agent is working".
     public var busyWindowMinutes: Int
 
     public init(agentMode: Bool = false, agentQuietMinutes: Int = 10, offWhenAgentsQuietMinutes: Int = 15,
-                offWhenIdleMinutes: Int = 30, offWhenNetworkDownMinutes: Int = 10, busyWindowMinutes: Int = 3) {
+                offWhenIdleMinutes: Int = 30, offWhenNetworkDownMinutes: Int = 10, busyWindowMinutes: Int = 3,
+                offWhenHot: HeatLevel = .serious) {
         self.agentMode = agentMode
         self.agentQuietMinutes = agentQuietMinutes
         self.offWhenAgentsQuietMinutes = offWhenAgentsQuietMinutes
         self.offWhenIdleMinutes = offWhenIdleMinutes
         self.offWhenNetworkDownMinutes = offWhenNetworkDownMinutes
         self.busyWindowMinutes = busyWindowMinutes
+        self.offWhenHot = offWhenHot
     }
 
     public static let `default` = AutoRules()
@@ -37,6 +41,7 @@ public struct AutoRules: Codable, Equatable, Sendable {
         offWhenIdleMinutes = try c.decodeIfPresent(Int.self, forKey: .offWhenIdleMinutes) ?? d.offWhenIdleMinutes
         offWhenNetworkDownMinutes = try c.decodeIfPresent(Int.self, forKey: .offWhenNetworkDownMinutes) ?? d.offWhenNetworkDownMinutes
         busyWindowMinutes = try c.decodeIfPresent(Int.self, forKey: .busyWindowMinutes) ?? d.busyWindowMinutes
+        offWhenHot = (try? c.decodeIfPresent(HeatLevel.self, forKey: .offWhenHot)) ?? d.offWhenHot
     }
 
     public var busyWindow: TimeInterval { TimeInterval(max(1, busyWindowMinutes)) * 60 }
@@ -58,6 +63,6 @@ public struct AutoRules: Codable, Equatable, Sendable {
     public var summary: String {
         func m(_ v: Int) -> String { v > 0 ? "\(v)m" : "off" }
         return "agent mode \(agentMode ? "on (off after \(agentQuietMinutes)m quiet)" : "off") · "
-            + "agents quiet \(m(offWhenAgentsQuietMinutes)) · idle \(m(offWhenIdleMinutes)) · no network \(m(offWhenNetworkDownMinutes))"
+            + "agents quiet \(m(offWhenAgentsQuietMinutes)) · idle \(m(offWhenIdleMinutes)) · no internet \(m(offWhenNetworkDownMinutes)) · hot \(offWhenHot.rawValue)"
     }
 }

@@ -54,7 +54,7 @@ Closing a MacBook's lid puts it to sleep, unless an external display, keyboard a
 - **MCP server.** Lets Claude Code and other agents keep the Mac awake for long tasks, then switch it back.
 - **No password prompts.** One admin prompt installs a sudoers rule that allows only `pmset -a disablesleep 1` and `0`.
 - **Agent mode.** Turns on by itself while Claude Code is working and lets the Mac sleep once it goes quiet.
-- **Auto-off.** Sleep comes back on after agents are quiet, the Mac is idle, or the network is down for too long.
+- **Auto-off.** Sleep comes back on after agents are quiet, the Mac is idle, the internet is gone for too long, or the Mac runs hot.
 - **Hide the menu bar icon.** Settings → Show menu bar icon, or `lidawake://menubar?show=0|1`. LidAwake keeps running (timer, battery guard, agent mode); open the app again to reach Settings. Clausium uses this to host LidAwake's controls behind one icon. `lidawake://set?batteryFloor=20` changes the battery guard from another app (rules go through `lidawake rules`).
 - **Safe quit.** Quitting while awake asks whether to turn sleep back on.
 - **Zero dependencies.** Swift, SwiftUI, WidgetKit and IOKit only.
@@ -118,9 +118,12 @@ These apply to every session, including ones you started yourself. Change them i
 |---|---|---|
 | Claude Code quiet | 15 min | `--agents-quiet 15m\|off` |
 | No keyboard or mouse (and no agents) | 30 min | `--idle 30m\|off` |
-| Network down | 10 min | `--network 10m\|off` |
+| No internet (Wi-Fi with no internet or a captive portal counts as offline) | 10 min | `--network 10m\|off` |
+| Mac running hot (macOS thermal state) | Serious | `--heat serious\|critical\|off` |
 
-A live keepalive always wins over these rules. The timer and battery guard always win over everything.
+A live keepalive always wins over the first three rules. The timer, battery guard and heat guard always win over everything.
+
+The internet check asks `https://captive.apple.com` about once a minute while LidAwake is on (or agent mode may turn it on), and counts the internet as gone after two failed checks in a row. The heat guard reads `ProcessInfo.thermalState`: *serious* means macOS is already throttling to cool down, *critical* means it is close to shutting down to protect itself.
 
 ## 🧩 Desktop widget
 
@@ -137,7 +140,7 @@ lidawake toggle
 lidawake status [--json]
 lidawake keepalive <duration> [--reason <text>]
 lidawake release [--reason <text>]
-lidawake rules [--agent-mode on|off] [--agents-quiet <dur>|off] [--idle <dur>|off] [--network <dur>|off]
+lidawake rules [--agent-mode on|off] [--agents-quiet <dur>|off] [--idle <dur>|off] [--network <dur>|off] [--heat off|serious|critical]
 lidawake hooks install|uninstall|status
 lidawake install-permission
 lidawake uninstall-permission
@@ -176,7 +179,7 @@ Example: *"Hold the Mac awake while you run the migration, then release it."* Th
 - The rule is checked with `visudo -c` before it is installed with mode `0440`, owner `root:wheel`.
 - Remove it at any time: `lidawake uninstall-permission`, or delete `/etc/sudoers.d/lidawake`.
 
-> **Heat warning:** a Mac running with the lid closed on battery, inside a bag or sleeve, can overheat. Use the battery guard and a timer.
+> **Heat warning:** a Mac running with the lid closed on battery, inside a bag or sleeve, can overheat. The heat guard turns sleep back on at the *serious* thermal state by default; still use the battery guard and a timer.
 
 ## 🛠 Development
 

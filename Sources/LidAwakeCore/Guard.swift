@@ -14,6 +14,7 @@ public enum Guard {
         case agentsQuiet(Int)
         case idle(Int)
         case networkDown(Int)
+        case overheating(ThermalLevel)
         case agentBusy
 
         public var description: String {
@@ -22,7 +23,8 @@ public enum Guard {
             case .batteryLow(let percent): return "Battery is at \(percent)%."
             case .agentsQuiet(let minutes): return "Claude Code has been quiet for \(minutes) min."
             case .idle(let minutes): return "The Mac has been idle for \(minutes) min."
-            case .networkDown(let minutes): return "The network has been down for \(minutes) min."
+            case .networkDown(let minutes): return "No internet for \(minutes) min."
+            case .overheating(let level): return "The Mac is running hot (\(level.rawValue))."
             case .agentBusy: return "Claude Code is working."
             }
         }
@@ -49,6 +51,7 @@ public enum Guard {
             // Off: agent mode may turn it on, unless the battery is already at the floor.
             guard rules.agentMode, busy, pausedAt == nil else { return .keep }
             if let floor = batteryFloor, !battery.onAC, let percent = battery.percent, percent <= floor { return .keep }
+            if rules.offWhenHot.isTripped(by: activity.thermal) { return .keep }
             if let since = activity.networkDownSince, rules.offWhenNetworkDownMinutes > 0,
                now.timeIntervalSince(since) >= Double(rules.offWhenNetworkDownMinutes) * 60 { return .keep }
             return .turnOn(.agentBusy)
@@ -56,6 +59,8 @@ public enum Guard {
 
         // The user's own limits come first.
         if case .turnOff(let reason) = evaluate(session, battery: battery, now: now) { return .turnOff(reason) }
+        // Heat is a safety limit too: a closed Mac that runs hot gets sleep back, keepalive or not.
+        if rules.offWhenHot.isTripped(by: activity.thermal) { return .turnOff(.overheating(activity.thermal)) }
 
         // A live keepalive lease holds the Mac awake regardless of the rules below.
         if !activity.store.activeLeases(at: now).isEmpty { return .keep }

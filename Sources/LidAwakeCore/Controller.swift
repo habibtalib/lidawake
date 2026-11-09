@@ -6,12 +6,16 @@ public struct Status: Codable, Equatable, Sendable {
     public var permissionInstalled: Bool
     public var session: Session?
     public var battery: BatteryStatus
+    /// The Mac's thermal state (nil in payloads from older versions).
+    public var thermal: ThermalLevel?
 
-    public init(sleepDisabled: Bool, permissionInstalled: Bool, session: Session?, battery: BatteryStatus) {
+    public init(sleepDisabled: Bool, permissionInstalled: Bool, session: Session?, battery: BatteryStatus,
+                thermal: ThermalLevel? = nil) {
         self.sleepDisabled = sleepDisabled
         self.permissionInstalled = permissionInstalled
         self.session = session
         self.battery = battery
+        self.thermal = thermal
     }
 
     public func remaining(now: Date = Date()) -> TimeInterval? {
@@ -36,6 +40,7 @@ public struct Status: Codable, Equatable, Sendable {
         if let percent = battery.percent {
             lines.append("Battery: \(percent)%\(battery.onAC ? " (charging / on AC)" : " (on battery)").")
         }
+        if let thermal, thermal >= .serious { lines.append("The Mac is running hot (\(thermal.rawValue)).") }
         if !permissionInstalled { lines.append("Permission not installed: run `lidawake install-permission`.") }
         return lines.joined(separator: "\n")
     }
@@ -48,7 +53,8 @@ public enum Controller {
         return Status(sleepDisabled: disabled,
                       permissionInstalled: SudoersRule.isInstalled(),
                       session: disabled ? SessionStore.load() : nil,
-                      battery: Battery.current())
+                      battery: Battery.current(),
+                      thermal: ThermalLevel.current())
     }
 
     public static func turnOn(minutes: Int? = nil, batteryFloor: Int? = nil, origin: Origin) throws -> Status {
@@ -69,12 +75,13 @@ public enum Controller {
         return status()
     }
 
-    /// Gathers the activity the rules look at. `networkDownSince` comes from the caller's path monitor.
+    /// Gathers the activity the rules look at. `networkDownSince` comes from the caller's internet monitor; thermal state is read here.
     public static func snapshot(networkDownSince: Date? = nil) -> ActivitySnapshot {
         ActivitySnapshot(lastTranscriptWrite: TranscriptScanner.lastWrite(),
                          store: ActivityStore.load(),
                          userIdleSeconds: UserIdle.seconds(),
-                         networkDownSince: networkDownSince)
+                         networkDownSince: networkDownSince,
+                         thermal: ThermalLevel.current())
     }
 
     /// Applies the timer, battery floor and auto rules once, switching sleep on or off as needed.

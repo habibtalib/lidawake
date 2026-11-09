@@ -38,7 +38,17 @@ struct PanelView: View {
                                  activeFloor: on ? model.status.session?.batteryFloor : nil)
             }
 
-            if on && !model.status.battery.onAC {
+            if model.isHot {
+                Label(on ? "The Mac is running hot (\(model.thermal.rawValue)). Give it air."
+                         : "The Mac is running hot (\(model.thermal.rawValue)).", systemImage: "thermometer.high")
+                    .font(.caption)
+                    .foregroundStyle(model.thermal == .critical ? .red : .orange)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((model.thermal == .critical ? Color.red : .orange).opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if on && !model.status.battery.onAC {
                 Label("On battery with the lid closed, a Mac can get hot. Keep it out of bags.", systemImage: "thermometer.sun.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -262,7 +272,7 @@ struct AgentModeCard: View {
                 HStack(spacing: 6) {
                     Image(systemName: "moon.zzz")
                     Text(autoOffSummary).lineLimit(1)
-                        .help("Sleep comes back on after this much agent quiet, keyboard and mouse idle, or network downtime")
+                        .help("Sleep comes back on after this much agent quiet, keyboard and mouse idle or time without internet, or when the Mac runs hot")
                     Spacer()
                     Image(systemName: "chevron.down")
                         .rotationEffect(.degrees(expanded ? 180 : 0))
@@ -280,7 +290,8 @@ struct AgentModeCard: View {
                     }
                     ruleRow("Claude Code quiet", "bubble.left.and.text.bubble.right", \.offWhenAgentsQuietMinutes)
                     ruleRow("No keyboard or mouse", "keyboard", \.offWhenIdleMinutes)
-                    ruleRow(model.networkDownSince == nil ? "Network down" : "Network down (now)", "wifi.slash", \.offWhenNetworkDownMinutes)
+                    ruleRow(model.networkDownSince == nil ? "No internet" : "No internet (now)", "wifi.slash", \.offWhenNetworkDownMinutes)
+                    heatRow
                     if !model.hooksInstalled {
                         Button {
                             model.installHooks()
@@ -309,8 +320,37 @@ struct AgentModeCard: View {
         let r = model.rules
         let parts = [r.offWhenAgentsQuietMinutes > 0 ? "\(r.offWhenAgentsQuietMinutes)m quiet" : nil,
                      r.offWhenIdleMinutes > 0 ? "\(r.offWhenIdleMinutes)m idle" : nil,
-                     r.offWhenNetworkDownMinutes > 0 ? "\(r.offWhenNetworkDownMinutes)m offline" : nil].compactMap { $0 }
+                     r.offWhenNetworkDownMinutes > 0 ? "\(r.offWhenNetworkDownMinutes)m offline" : nil,
+                     r.offWhenHot != .off ? "hot" : nil].compactMap { $0 }
         return parts.isEmpty ? "only when you say" : parts.joined(separator: " · ")
+    }
+
+    private var heatRow: some View {
+        HStack {
+            Label(model.isHot ? "Mac running hot (now: \(model.thermal.rawValue))" : "Mac running hot", systemImage: "thermometer.high")
+                .font(.system(size: 11.5))
+            Spacer()
+            Menu {
+                ForEach(HeatLevel.allCases, id: \.self) { level in
+                    Button(Self.heatLabel(level)) { model.updateRules { $0.offWhenHot = level } }
+                }
+            } label: {
+                Text(Self.heatLabel(model.rules.offWhenHot))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(model.rules.offWhenHot == .off ? .secondary : Theme.accent)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .help("Serious: macOS is throttling to cool down. Critical: close to shutting down to protect itself.")
+    }
+
+    static func heatLabel(_ level: HeatLevel) -> String {
+        switch level {
+        case .off: return "Off"
+        case .serious: return "Serious"
+        case .critical: return "Critical"
+        }
     }
 
     private func ruleRow(_ title: String, _ symbol: String, _ key: WritableKeyPath<AutoRules, Int>, allowOff: Bool = true) -> some View {
