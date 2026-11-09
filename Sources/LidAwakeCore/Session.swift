@@ -68,3 +68,34 @@ enum JSONCoding {
         return d
     }
 }
+
+/// Set when you turn LidAwake off yourself: agent mode leaves it off until Claude Code has been quiet for a while
+/// (`AutoRules.offWhenAgentsQuietMinutes`, at least 5 minutes) or you turn it on again. Without this, a busy agent
+/// switched it straight back on.
+public enum AgentPause {
+    public static var url: URL { SessionStore.directory.appendingPathComponent("pause.json") }
+
+    struct Stored: Codable { var pausedAt: Date }
+
+    public static func load(from url: URL = url) -> Date? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONCoding.decoder.decode(Stored.self, from: data))?.pausedAt
+    }
+
+    public static func save(_ pausedAt: Date?, to url: URL = url) {
+        if let pausedAt {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONCoding.encoder.encode(Stored(pausedAt: pausedAt)).write(to: url, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Minutes of agent quiet that lift the pause.
+    public static func rearmMinutes(_ rules: AutoRules) -> Int { max(5, rules.offWhenAgentsQuietMinutes) }
+
+    /// The pause ends once agents have been quiet that long (a break in the work).
+    public static func shouldLift(quietFor: TimeInterval, rules: AutoRules) -> Bool {
+        quietFor >= Double(rearmMinutes(rules)) * 60
+    }
+}

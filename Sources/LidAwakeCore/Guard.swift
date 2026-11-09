@@ -39,14 +39,15 @@ public enum Guard {
 
     /// Full decision. `session` is nil while sleep is allowed (LidAwake off).
     /// - `batteryFloor`: the floor agent mode would use when it turns on by itself.
+    /// - `pausedAt`: you turned it off by hand at that time; agent mode leaves it off (see `AgentPause`).
     public static func evaluate(session: Session?, battery: BatteryStatus, activity: ActivitySnapshot,
-                                rules: AutoRules, batteryFloor: Int? = nil, now: Date = Date()) -> Decision {
+                                rules: AutoRules, batteryFloor: Int? = nil, pausedAt: Date? = nil, now: Date = Date()) -> Decision {
         let busy = activity.agentBusy(at: now, window: rules.busyWindow)
         let quiet = activity.lastAgentActivity(at: now).map { now.timeIntervalSince($0) } ?? .infinity
 
         guard let session else {
             // Off: agent mode may turn it on, unless the battery is already at the floor.
-            guard rules.agentMode, busy else { return .keep }
+            guard rules.agentMode, busy, pausedAt == nil else { return .keep }
             if let floor = batteryFloor, !battery.onAC, let percent = battery.percent, percent <= floor { return .keep }
             if let since = activity.networkDownSince, rules.offWhenNetworkDownMinutes > 0,
                now.timeIntervalSince(since) >= Double(rules.offWhenNetworkDownMinutes) * 60 { return .keep }

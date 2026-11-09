@@ -29,6 +29,9 @@ public struct Status: Codable, Equatable, Sendable {
             if let origin = session?.origin { lines.append("Started from: \(origin.rawValue).") }
         } else {
             lines.append("OFF: the Mac sleeps normally when the lid closes.")
+            if AgentPause.load() != nil {
+                lines.append("Agent mode is paused because you turned it off; it can turn on again after Claude Code has been quiet for \(AgentPause.rearmMinutes(AutoRules.load())) min.")
+            }
         }
         if let percent = battery.percent {
             lines.append("Battery: \(percent)%\(battery.onAC ? " (charging / on AC)" : " (on battery)").")
@@ -50,14 +53,18 @@ public enum Controller {
 
     public static func turnOn(minutes: Int? = nil, batteryFloor: Int? = nil, origin: Origin) throws -> Status {
         try PowerState.setSleepDisabled(true)
+        AgentPause.save(nil)
         try SessionStore.save(Session(minutes: minutes, batteryFloor: batteryFloor, origin: origin))
         Signal.post(.changed)
         return status()
     }
 
-    public static func turnOff() throws -> Status {
+    /// `manual`: you turned it off (app, CLI, MCP, Clausium), so agent mode pauses until agents have been quiet.
+    /// The rules turning it off pass `false`.
+    public static func turnOff(manual: Bool = true) throws -> Status {
         try PowerState.setSleepDisabled(false)
         try SessionStore.save(nil)
+        if manual, AutoRules.load().agentMode { AgentPause.save(Date()) }
         Signal.post(.changed)
         return status()
     }
@@ -82,13 +89,23 @@ public enum Controller {
             session = Session(startedAt: now, origin: .cli)
             try? SessionStore.save(session)
         }
-        let decision = Guard.evaluate(session: session, battery: Battery.current(), activity: snapshot(networkDownSince: networkDownSince),
-                                      rules: rules, batteryFloor: agentBatteryFloor, now: now)
+        let activity = snapshot(networkDownSince: networkDownSince)
+        var pausedAt = AgentPause.load()
+        if let p = pausedAt {
+            let quiet = activity.lastAgentActivity(at: now).map { now.timeIntervalSince($0) } ?? .infinity
+            // Lift the pause after a break in the agents' work, or if agent mode was switched off meanwhile.
+            if !rules.agentMode || AgentPause.shouldLift(quietFor: min(quiet, now.timeIntervalSince(p)), rules: rules) {
+                AgentPause.save(nil)
+                pausedAt = nil
+            }
+        }
+        let decision = Guard.evaluate(session: session, battery: Battery.current(), activity: activity,
+                                      rules: rules, batteryFloor: agentBatteryFloor, pausedAt: pausedAt, now: now)
         switch decision {
         case .keep:
             return nil
         case .turnOff:
-            return (try? turnOff()) != nil ? decision : nil
+            return (try? turnOff(manual: false)) != nil ? decision : nil
         case .turnOn:
             return (try? turnOn(batteryFloor: agentBatteryFloor, origin: .agent)) != nil ? decision : nil
         }

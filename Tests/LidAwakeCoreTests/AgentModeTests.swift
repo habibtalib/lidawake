@@ -22,6 +22,28 @@ final class AgentGuardTests: XCTestCase {
         XCTAssertEqual(d, .turnOn(.agentBusy))
     }
 
+    func testManualOffPausesAgentMode() {
+        // Busy agents, but you turned it off a minute ago: stays off.
+        let paused = Guard.evaluate(session: nil, battery: .desktop, activity: snapshot(lastWrite: 20), rules: rules,
+                                    pausedAt: now.addingTimeInterval(-60), now: now)
+        XCTAssertEqual(paused, .keep)
+        // The pause lifts after agents have been quiet for the quiet rule (15 min here), not before.
+        XCTAssertFalse(AgentPause.shouldLift(quietFor: 14 * 60, rules: rules))
+        XCTAssertTrue(AgentPause.shouldLift(quietFor: 15 * 60, rules: rules))
+        var short = rules
+        short.offWhenAgentsQuietMinutes = 0
+        XCTAssertEqual(AgentPause.rearmMinutes(short), 5, "never re-arms instantly")
+    }
+
+    func testPauseRoundTrip() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pause-\(UUID().uuidString).json")
+        XCTAssertNil(AgentPause.load(from: url))
+        AgentPause.save(now, to: url)
+        XCTAssertEqual(AgentPause.load(from: url)?.timeIntervalSince1970 ?? 0, now.timeIntervalSince1970, accuracy: 1)
+        AgentPause.save(nil, to: url)
+        XCTAssertNil(AgentPause.load(from: url))
+    }
+
     func testNoTurnOnWhenAgentModeOffOrQuiet() {
         var off = rules
         off.agentMode = false
