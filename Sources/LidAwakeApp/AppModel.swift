@@ -25,11 +25,13 @@ final class AppModel: ObservableObject {
 
     private let pathMonitor = NWPathMonitor()
     private var lastTick = Date.distantPast
-    /// Internet reachability from the probe; `networkDownSince` mirrors its `downSince`.
+    /// Internet reachability from the probe; `networkDownSince` mirrors its `effectiveDownSince`.
     private var internet = InternetTracker()
     private var pathUp = true
     private var lastProbe = Date.distantPast
     private var probing = false
+    /// A probe was asked for while one was running: run another when it ends.
+    private var probeAgain = false
     private var thermalObserver: NSObjectProtocol?
 
     private var timer: Timer?
@@ -66,6 +68,7 @@ final class AppModel: ObservableObject {
         guard Date().timeIntervalSince(lastTick) >= minimumGap else { return }
         lastTick = Date()
         rules = AutoRules.load()
+        networkDownSince = internet.effectiveDownSince(at: Date())
         probeInternetIfDue()
         switch Controller.enforce(rules: rules, networkDownSince: networkDownSince,
                                   agentBatteryFloor: batteryFloor > 0 ? batteryFloor : nil) {
@@ -129,11 +132,22 @@ final class AppModel: ObservableObject {
                     let model = AppModel.shared
                     model.pathUp = up
                     if up {
-                        // A path is back; only a probe says whether the internet is.
+                        // A path is back; only a probe says whether the internet is. DHCP and DNS
+                        // often lag the path, so probe a few times while the reconnect settles.
+                        model.internet.pathRestored()
+                        model.networkDownSince = model.internet.effectiveDownSince()
                         model.probeInternet()
+                        for delay in [5.0, 15.0, InternetTracker.settle + 3] {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                                MainActor.assumeIsolated {
+                                    let m = AppModel.shared
+                                    if m.pathUp, m.internet.downSince != nil { m.probeInternet() }
+                                }
+                            }
+                        }
                     } else {
                         model.internet.pathLost()
-                        model.networkDownSince = model.internet.downSince
+                        model.networkDownSince = model.internet.effectiveDownSince()
                     }
                 }
             }
@@ -149,7 +163,7 @@ final class AppModel: ObservableObject {
     }
 
     private func probeInternet() {
-        guard !probing else { return }
+        guard !probing else { probeAgain = true; return }
         probing = true
         lastProbe = Date()
         Task {
@@ -157,11 +171,14 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 let model = AppModel.shared
                 model.probing = false
+                defer {
+                    if model.probeAgain, model.pathUp { model.probeAgain = false; model.probeInternet() }
+                }
                 // A path change while probing wins over a stale result.
                 guard model.pathUp else { return }
                 let wasDown = model.networkDownSince
                 model.internet.record(reachable: reachable)
-                model.networkDownSince = model.internet.downSince
+                model.networkDownSince = model.internet.effectiveDownSince()
                 if wasDown != model.networkDownSince { model.tick() }
             }
         }

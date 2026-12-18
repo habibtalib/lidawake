@@ -96,7 +96,7 @@ final class InternetWatch: @unchecked Sendable {
     private var lastProbe = Date.distantPast
     private var probing = false
 
-    var downSince: Date? { lock.withLock { tracker.downSince } }
+    var downSince: Date? { lock.withLock { tracker.effectiveDownSince(at: Date()) } }
 
     func probeIfDue() {
         let start: Bool = lock.withLock {

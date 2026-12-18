@@ -129,6 +129,40 @@ final class AgentGuardTests: XCTestCase {
         XCTAssertEqual(t.downSince, t0.addingTimeInterval(180))
     }
 
+    func testReconnectHidesOutageWhileSettling() {
+        var t = InternetTracker()
+        let t0 = now
+        t.pathLost(at: t0)                                    // Wi-Fi off
+        XCTAssertEqual(t.effectiveDownSince(at: t0.addingTimeInterval(60)), t0)
+        let back = t0.addingTimeInterval(15 * 60)             // rejoined after 15 min
+        t.pathRestored(at: back)
+        XCTAssertNil(t.effectiveDownSince(at: back.addingTimeInterval(1)), "a fresh reconnect is not an outage yet")
+        t.record(reachable: false, at: back.addingTimeInterval(2)) // DHCP not ready
+        XCTAssertNil(t.effectiveDownSince(at: back.addingTimeInterval(10)), "an early failure while joining is ignored")
+        t.record(reachable: true, at: back.addingTimeInterval(12))
+        XCTAssertNil(t.downSince)
+    }
+
+    func testReconnectWithoutInternetStillCountsOutage() {
+        var t = InternetTracker()
+        let t0 = now
+        t.pathLost(at: t0)
+        let back = t0.addingTimeInterval(15 * 60)
+        t.pathRestored(at: back)
+        t.record(reachable: false, at: back.addingTimeInterval(33)) // settled, still no internet
+        XCTAssertEqual(t.effectiveDownSince(at: back.addingTimeInterval(34)), t0)
+    }
+
+    func testStaleOutageIsNotTrusted() {
+        var t = InternetTracker()
+        let t0 = now
+        t.record(reachable: false, at: t0)
+        t.record(reachable: false, at: t0.addingTimeInterval(60))
+        XCTAssertEqual(t.effectiveDownSince(at: t0.addingTimeInterval(90)), t0)
+        XCTAssertNil(t.effectiveDownSince(at: t0.addingTimeInterval(60 + InternetTracker.staleAfter + 1)),
+                     "no probe for a while: unknown, not down")
+    }
+
     func testCaptivePortalResponse() {
         let ok = Data("<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".utf8)
         XCTAssertTrue(InternetProbe.isCaptiveSuccess(status: 200, body: ok))
